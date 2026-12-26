@@ -119,3 +119,38 @@ def record_catch_up_occurrence() -> None:
     from cron.jobs import _write_marker
 
     _write_marker("catch_up_occurrences", str(get_catch_up_occurrence_count() + 1), ".count_")
+
+
+def take_interval_slot(job, manual):
+    """Keep the original tick identity on the claim, even after pre-dispatch advance."""
+    pending = job.pop("pending_slot", None)
+    if manual or job["schedule"].get("kind") != "interval" or not isinstance(pending, dict):
+        return
+    job["fire_claim"]["interval_slot"] = {
+        "due": pending.get("scheduled_at"),
+        "dispatched": pending.get("at"),
+        "minutes": job["schedule"].get("minutes"),
+    }
+
+
+def after_fire(job, now):
+    """Anchor a scheduled interval to its due time, never to worker completion.
+
+    A short job may finish past the next boundary due to ticker jitter. Leave
+    that occurrence due for the next scan. A full-period overrun collapses
+    elapsed slots rather than starting an immediate replay loop.
+    """
+    from cron.jobs import compute_next_run
+
+    schedule = job["schedule"]
+    slot = (job.get("fire_claim") or {}).get("interval_slot")
+    if not slot or schedule.get("kind") != "interval" or slot["minutes"] != schedule.get("minutes"):
+        return compute_next_run(schedule, now)
+    due, sent, end = (scheduled_instant(value) for value in (slot["due"], slot["dispatched"], now))
+    if not (due and sent and end and slot["minutes"] > 0):
+        return compute_next_run(schedule, now)
+    period = timedelta(minutes=slot["minutes"])
+    anchor, dispatched, finished = map(datetime.fromisoformat, (due, sent, end))
+    cutoff = finished if finished - dispatched >= period else dispatched
+    steps = max(1, (cutoff - anchor) // period + 1)
+    return (anchor + steps * period).astimezone(datetime.fromisoformat(now).tzinfo).isoformat()
