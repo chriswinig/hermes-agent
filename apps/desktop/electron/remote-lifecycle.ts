@@ -647,6 +647,50 @@ async function remoteProcessCreationTime(ssh, pid) {
   }
 }
 
+// ps flattens argv and loses the distinction between spaces in paths and
+// separate flags. Both ownership probes require the original argument boundaries.
+const REMOTE_ARGV_PY = String.raw`
+def process_argv(target_pid):
+    if not 0 < target_pid < 2**31:
+        return []
+    try:
+        if sys.platform != "darwin":
+            with open(f"/proc/{target_pid}/cmdline", "rb") as f:
+                raw = f.read()
+            if not raw.endswith(b"\0"):
+                return None
+            return [os.fsdecode(arg) for arg in raw[:-1].split(b"\0")]
+
+        import ctypes
+        # CTL_KERN, KERN_PROCARGS2: argc, executable path, padding, argv, then environment.
+        mib = (ctypes.c_int * 3)(1, 49, target_pid)
+        size = ctypes.c_size_t(os.sysconf("SC_ARG_MAX"))
+        buf = ctypes.create_string_buffer(size.value)
+        if ctypes.CDLL(None).sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+            raise OSError
+        data = buf.raw[:size.value]
+        argc = int.from_bytes(data[:4], sys.byteorder, signed=True)
+        pos = data.index(b"\0", 4)
+        while data[pos] == 0:
+            pos += 1
+        args = []
+        for _ in range(argc):
+            end = data.index(b"\0", pos)
+            args.append(os.fsdecode(data[pos:end]))
+            pos = end + 1
+        return args
+    except (ImportError, OSError, ValueError, IndexError):
+        # Darwin also returns EINVAL for a vanished process. Only a confirmed
+        # exit is negative. An unreadable live process must keep its lock.
+        try:
+            os.kill(target_pid, 0)
+        except ProcessLookupError:
+            return []
+        except OSError:
+            pass
+        return None
+`
+
 // A pid is "provably ours" only if its remote cmdline carries our dashboard
 // args — never kill a pid we can't positively identify as our dashboard.
 async function pidIsOurDashboard(
@@ -663,7 +707,7 @@ async function pidIsOurDashboard(
   }
 
   const script =
-    'import os,shlex,subprocess,sys\n' +
+    'import os,sys\n' +
     `pid=${Number(pid)}\n` +
     `expected=os.path.expanduser(${shq(hermesPath)})\n` +
     // The installer-facing launcher is intentionally preserved for invocation
@@ -677,16 +721,9 @@ async function pidIsOurDashboard(
     `expected_token=os.path.expanduser(${shq(ownershipId ? spawnTokenPath(ownershipId, spawnNonce) : '')})\n` +
     `expected_profile=${shq(profile)}\n` +
     `nonce=${shq(spawnNonce)}\n` +
-    'try:\n' +
-    ' raw=open(f"/proc/{pid}/cmdline","rb").read()\n' +
-    ' args=[x.decode("utf-8","surrogateescape") for x in raw.split(b"\\0") if x]\n' +
-    'except OSError:\n' +
-    ' try:\n' +
-    '  line=subprocess.check_output(["ps","-ww","-o","command=","-p",str(pid)],text=True).strip()\n' +
-    ' except subprocess.CalledProcessError:\n' +
-    '  # pid already gone — a dead process is FOREIGN, not a transport error\n' +
-    '  print("FOREIGN");sys.exit(0)\n' +
-    ' args=shlex.split(line)\n' +
+    REMOTE_ARGV_PY +
+    'args=process_argv(pid)\n' +
+    'if args is None:sys.exit(0)\n' +
     'ok=False\n' +
     'try:\n' +
     // A profile literally named "serve" puts the value token before the
@@ -869,7 +906,7 @@ function buildOwnedTerminationCommand(lock, ownershipId) {
   const expectedToken = spawnTokenPath(ownershipId, lock.spawnNonce)
 
   const script = `
-import os,select,shlex,signal,subprocess,sys,time
+import os,select,signal,subprocess,sys,time
 pid=${pid}
 expected_creation=${py(lock.creationTime)}
 expected_path=os.path.expanduser(${py(lock.hermesPath)})
@@ -892,28 +929,7 @@ def creation():
   except (OSError,subprocess.CalledProcessError):return ""
  return ""
 
-def argv():
- try:
-  raw=open(f"/proc/{pid}/cmdline","rb").read()
-  return [part.decode("utf-8","surrogateescape") for part in raw.split(b"\\0") if part]
- except OSError:
-  try:return shlex.split(subprocess.check_output(["ps","-ww","-o","command=","-p",str(pid)],text=True).strip())
-  except (OSError,subprocess.CalledProcessError,ValueError):return []
-
-def identity_before_signal():
- # Darwin's lstart has one-second resolution. Read the start time and the
- # complete argv in one ps call immediately before signalling; the random
- # ownership nonce is the discriminator for a same-second PID reuse. A
- # same-second reuse with a forged/repeated nonce remains a residual limitation.
- if sys.platform=="darwin":
-  try:
-   line=subprocess.check_output(["ps","-ww","-p",str(pid),"-o","lstart=","-o","command="],text=True).strip()
-   prefix=expected_creation.removeprefix("darwin:")
-   if not prefix or not line.startswith(prefix):return "",[]
-   return "darwin:"+prefix,shlex.split(line[len(prefix):].strip())
-  except (OSError,subprocess.CalledProcessError,ValueError):return "",[]
- return creation(),argv()
-
+${REMOTE_ARGV_PY}
 def owned(args):
  try:
   # Same "serve"-named profile collision as pidIsOurDashboard: skip the
@@ -943,12 +959,12 @@ if sys.platform.startswith("linux"):
  except (OSError,PermissionError):print("UNAVAILABLE");sys.exit(0)
 
 try:
- live_creation,live_args=identity_before_signal()
- if live_creation!=expected_creation or not owned(live_args):
+ live_creation,live_args=creation(),process_argv(pid)
+ if live_creation!=expected_creation or live_args is None or not owned(live_args):
   print("REFUSED");sys.exit(0)
  if (sys.platform=="darwin"):
   # Darwin has no pidfd-style signal binding. Refuse instead of accepting the
-  # residual PID-reuse window between ps and os.kill; reconnect will surface
+  # residual PID-reuse window between verification and os.kill; reconnect will surface
   # the still-running remote owner for an explicit retry.
   print("DARWIN_UNAVAILABLE");sys.exit(0)
  try:

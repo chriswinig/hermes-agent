@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { type ChildProcess, exec as execCallback, type ExecOptionsWithStringEncoding, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -205,6 +206,39 @@ async function reports(fixture: SpawnFixture): Promise<ChildReport[]> {
     )
   )
 }
+
+test.skipIf(process.platform === 'win32')(
+  'a single argument containing a nonce flag and its value is foreign',
+  async () => {
+    const env = { ...process.env, HOME: '/tmp' }
+    const tokenPath = spawnTokenPath(ownershipId, spawnNonce).replace(/^~/, env.HOME)
+
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        'setTimeout(() => {}, 30000)',
+        '--',
+        'serve',
+        '--isolated',
+        '--ssh-session-token-file',
+        tokenPath,
+        `--ssh-owner-nonce ${spawnNonce}`
+      ],
+      { env, stdio: 'ignore' }
+    )
+
+    try {
+      await once(child, 'spawn')
+      assert.equal(
+        await pidIsOurDashboard(shellSshDouble({ env }), child.pid, spawnNonce, '/tmp/hermes', '', ownershipId),
+        false
+      )
+    } finally {
+      child.kill('SIGTERM')
+    }
+  }
+)
 
 test.skipIf(process.platform === 'win32').each(variants)(
   '$launcher spawn (ownership=$owned) returns only the detached child PID and preserves ownership',
