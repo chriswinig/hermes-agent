@@ -172,17 +172,31 @@ export function patchSpectrumTs(root = scriptDir()) {
   throw new Error("could not find @spectrum-ts/imessage iMessage inbound chunk to patch");
 }
 
+// Spectrum's Open Graph scraper uses cheerio-select and css-select 5. Both
+// expect the isTag re-export removed in domutils 4. Restore only that export
+// at install time, leaving the updated traversal and feed parsers intact.
+function patchDomUtils(root) {
+  const file = path.join(root, "node_modules", "domutils", "dist", "index.js");
+  if (!fs.existsSync(file)) return;
+  const source = fs.readFileSync(file, "utf8");
+  const reexport = 'export { isTag } from "domhandler";';
+  if (!source.includes(reexport)) {
+    fs.writeFileSync(file, `${reexport}\n${source}`, "utf8");
+  }
+}
+
 const _invokedDirectly =
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href;
 if (_invokedDirectly) {
   try {
     const root = process.argv[2] ? path.resolve(process.argv[2]) : scriptDir();
+    patchDomUtils(root);
     const result = patchSpectrumTs(root);
     const action = result.patched ? "patched" : "ok";
     console.error(`photon-sidecar: spectrum mixed attachment patch ${action}: ${result.file}`);
   } catch (err) {
-    console.error(`photon-sidecar: spectrum mixed attachment patch failed: ${err?.stack || err}`);
+    console.error(`photon-sidecar: dependency patch failed: ${err?.stack || err}`);
     process.exit(1);
   }
 }

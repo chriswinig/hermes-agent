@@ -16,12 +16,14 @@
     "spectrum-ts": "12.7.0"
   },
   "overrides": {
-    "undici": "7.30.0",
+    "undici": "7.30.3",
     "protobufjs": "8.7.1",
     "@opentelemetry/otlp-transformer": "0.218.0",
     "@opentelemetry/otlp-exporter-base": "0.218.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.218.0",
     "@opentelemetry/exporter-logs-otlp-http": "0.218.0",
-    "@opentelemetry/core": "2.10.0"
+    "@opentelemetry/core": "2.10.0",
+    "parse5": "8.1.1",
+    "domutils": "4.1.1"
   }
 }

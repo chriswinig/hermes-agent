@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
+    "postinstall": "node scripts/patch-domutils.mjs",
     "docusaurus": "docusaurus",
     "prestart": "node scripts/prebuild.mjs",
     "start": "docusaurus start",
@@ -43,13 +44,16 @@
     "nanoid": "3.3.20",
     "js-yaml": "4.3.2",
     "fast-uri": "3.1.9",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "katex": "0.18.4",
     "mermaid": "11.16.1",
     "image-size": "npm:@nous-research/image-size@2.0.3",
-    "tar": "7.5.22",
+    "tar": "8.2.2",
     "tinypool": "2.2.0",
-    "postcss-selector-parser": "7.1.6"
+    "postcss-selector-parser": "7.1.6",
+    "parse5": "8.1.1",
+    "domutils": "4.1.1",
+    "websocket-driver": "0.8.3"
   },
   "browserslist": {
     "production": [
