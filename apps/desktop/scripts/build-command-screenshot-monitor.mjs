@@ -27,13 +27,14 @@ export function buildCommandScreenshotMonitor({
   mkdirSync(stagingDir, { recursive: true })
   const sdk = sysroot === undefined ? macosSysroot() : sysroot
   try {
+    // xcrun resolves clang before -isysroot takes effect. Ignore any stale SDKROOT.
     execFileSync('xcrun', [
       ...xcrunClangArgv(sdk),
       '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=11.0',
       '-fobjc-arc', '-fblocks', '-O2', '-Wall', '-Wextra',
       '-framework', 'Cocoa', '-framework', 'CoreGraphics',
       resolve(source, 'apps/desktop/electron/native/command-screenshot-monitor.m'), '-o', staging,
-    ], { stdio: 'inherit', timeout: 120_000 })
+    ], { stdio: 'inherit', timeout: 120_000, env: { ...process.env, SDKROOT: '' } })
     chmodSync(staging, 0o755)
     renameSync(staging, output)
     // electron-builder signs this Mach-O with the app; dist/** is already asarUnpack.

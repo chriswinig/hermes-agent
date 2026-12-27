@@ -47,6 +47,7 @@ export function buildHudModifierMonitor({
   mkdirSync(stagingDir, { recursive: true })
   try {
     if (platform === 'darwin') {
+      // xcrun resolves clang before -isysroot takes effect. Ignore any stale SDKROOT.
       execFileSync(
         'xcrun',
         [
@@ -69,7 +70,7 @@ export function buildHudModifierMonitor({
           '-o',
           staging
         ],
-        { stdio: 'pipe', timeout: 120_000 }
+        { stdio: 'pipe', timeout: 120_000, env: { ...process.env, SDKROOT: '' } }
       )
     } else if (platform === 'win32') {
       execFileSync(resolveWindowsFrameworkCompiler(), [
