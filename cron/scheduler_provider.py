@@ -14,6 +14,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
+from cron.scheduler_deadlines import TickDeadlines
+
 logger = logging.getLogger(__name__)
 
 # Cap for exponential tick backoff during fd exhaustion (interval doubled per failure).
@@ -485,6 +487,7 @@ class InProcessCronScheduler(CronScheduler):
         consecutive_failures = 0
         next_tick = time.monotonic()
         while not stop_event.is_set():
+            deadlines = TickDeadlines()
             ok = False
             try:
                 if can_dispatch is not None and not can_dispatch():
@@ -494,6 +497,7 @@ class InProcessCronScheduler(CronScheduler):
                         verbose=False, adapters=adapters, loop=loop, sync=False,
                         can_dispatch=can_dispatch,
                     )
+                    deadlines.observe()
                 ok = True
             except BaseException as e:
                 # BaseException, not Exception: a SystemExit must not silently kill the ticker;
@@ -529,7 +533,7 @@ class InProcessCronScheduler(CronScheduler):
                 # Tick overran interval or host was suspended; re-anchor to avoid
                 # burst-firing zero-length sleep cycles (#114467).
                 next_tick = now + wait_for
-            stop_event.wait(max(0.0, next_tick - now))
+            next_tick = deadlines.wait(stop_event, next_tick, now)
 
     def _start_multiplex(
         self, stop_event, *, profile_homes, adapters=None, loop=None, interval=60,
@@ -588,6 +592,7 @@ class InProcessCronScheduler(CronScheduler):
         consecutive_failures = 0
         next_tick = time.monotonic()
         while not stop_event.is_set():
+            deadlines = TickDeadlines()
             ok = False
             _tick_error = None
             _profile_errors: dict[str, str] = {}
@@ -652,6 +657,8 @@ class InProcessCronScheduler(CronScheduler):
                     )
                     if _home_ok:
                         _guarded_store_write(clear_ticker_error, "error clear")
+                        if ok:
+                            deadlines.observe(home)
                     elif str(home) in _profile_errors:
                         _guarded_store_write(
                             record_ticker_error,
@@ -671,4 +678,4 @@ class InProcessCronScheduler(CronScheduler):
                 # Tick overran interval or host was suspended; re-anchor to avoid
                 # burst-firing zero-length sleep cycles (#114467).
                 next_tick = now + wait_for
-            stop_event.wait(max(0.0, next_tick - now))
+            next_tick = deadlines.wait(stop_event, next_tick, now)
