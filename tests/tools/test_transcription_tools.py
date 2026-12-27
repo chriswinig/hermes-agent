@@ -402,6 +402,23 @@ class TestTranscribeLocalCommand:
     reason="faster_whisper not installed",
 )
 class TestLocalModelLoading:
+    @pytest.mark.platforms("macos", arch="arm64")
+    @pytest.mark.parametrize("device,compute_type,expected", [
+        ("cpu", "float32", "float32"),
+        ("auto", "auto", "int8"),
+        ("cuda", "float16", "int8"),
+        ("cpu", "float16", "int8"),
+    ])
+    def test_apple_silicon_loads_on_cpu_without_device_probe(self, device, compute_type, expected):
+        from tools.transcription_local import _load_local_whisper_model
+
+        with patch("faster_whisper.WhisperModel") as model_cls:
+            _load_local_whisper_model("base", device=device, compute_type=compute_type)
+
+        model_cls.assert_called_once_with(
+            "base", local_files_only=True, device="cpu", compute_type=expected
+        )
+
     def test_cached_model_load_never_uses_online_resolution(self):
         cached_model = object()
 
